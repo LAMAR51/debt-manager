@@ -19,7 +19,7 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
   const alerts = [];
   page.on('dialog', d => { alerts.push(d.message()); d.accept(); });
   await page.clock.setFixedTime(new Date('2026-12-19T10:00:00')); // حسابات الحجز تعتمد على تاريخ اليوم
-  const snap = async n => shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
+  const snap = async n => shots && await page.waitForTimeout(250) || shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
   const text = sel => page.locator(sel).innerText();
   const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('debt-app-v1')));
 
