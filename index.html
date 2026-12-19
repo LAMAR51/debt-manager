@@ -25,6 +25,7 @@
   <!-- 2. الديون -->
   <section id="v-debts" class="view">
     <button class="btn primary block" data-act="new-debt">+ إضافة دين</button>
+    <button class="btn block" data-act="fines">🚦 المخالفات المرورية / استيراد Excel</button>
     <div id="debtList"></div>
   </section>
 
@@ -76,6 +77,7 @@
         <button class="btn" data-act="export-pay-csv">تصدير السجل CSV</button>
       </div>
       <button class="btn danger block" data-act="wipe">حذف كل البيانات</button>
+      <p id="version" class="muted small"></p>
     </div>
   </section>
 </main>

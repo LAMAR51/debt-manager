@@ -634,6 +634,15 @@ const actions = {
   'close-inst': () => $('#instDialog').close(),
   viol: id => { instDebtId = id; $('#violForm').date.value = todayStr(); renderViol(); $('#violDialog').showModal(); },
   'close-viol': () => $('#violDialog').close(),
+  fines: () => { // يفتح أول دين مخالفات، أو ينشئه إن لم يوجد
+    let d = state.debts.find(x => x.type === 'fines');
+    if (!d) {
+      d = { id: uid(), name: 'المخالفات المرورية', type: 'fines', original: 0, remaining: 0, priority: 1, method: 'auto', monthly: 0,
+        due: '', notes: '', garnished: false, installments: [], violations: [] };
+      state.debts.push(d); save(); render();
+    }
+    actions.viol(d.id);
+  },
   'ext-viol': id => { const v = debtById(instDebtId).violations.find(x => x.id === id); v.extension = !v.extension; save(); render(); },
   'del-viol': id => {
     const d = debtById(instDebtId), v = d.violations.find(x => x.id === id);
@@ -683,6 +692,7 @@ $('#logDebt').addEventListener('change', render);
 $('#logMonth').addEventListener('change', render);
 
 show('home');
+window.caches?.keys().then(k => { $('#version').textContent = 'الإصدار: ' + (k.find(x => x.startsWith('debt-app')) || '—'); });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // عند نزول تحديث جديد: أعد تحميل الصفحة مرة واحدة لتظهر النسخة الجديدة فورًا (ليس عند أول تثبيت)
   const hadController = !!navigator.serviceWorker.controller;

@@ -289,12 +289,24 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     assert(alerts.at(-1).includes('ليس بصيغة xlsx'));
     await page.click('[data-act=close-viol]');
 
+    // زر المخالفات في صفحة الديون: يفتح دين المخالفات الموجود، أو ينشئ واحدًا
+    await page.click('[data-view=debts]');
+    await page.click('#v-debts [data-act=fines]');
+    assert((await text('#violBody')).includes('مخالفات: مخالفة تجريبية'));
+    await page.click('[data-act=close-viol]');
+    await page.evaluate(() => { state.debts = state.debts.filter(d => d.type !== 'fines'); render(); });
+    await page.click('#v-debts [data-act=fines]');
+    assert((await text('#violBody')).includes('مخالفات: المخالفات المرورية'));
+    assert((await st()).debts.some(d => d.type === 'fines' && d.violations.length === 0));
+    await page.click('[data-act=close-viol]');
+
     // PWA: يعمل بدون إنترنت بعد أول تحميل
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
     await ctx.setOffline(true);
     await page.reload();
     assert((await text('#title')) === 'الرئيسية', 'يفتح بدون إنترنت');
+    assert((await page.locator('#version').textContent()).includes('debt-app-v'), 'رقم الإصدار');
     await ctx.setOffline(false);
 
     assert.deepStrictEqual(errors, [], 'أخطاء JS');
