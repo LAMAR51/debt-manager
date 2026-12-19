@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ديوني">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+<title>إدارة الديون والميزانية</title>
+</head>
+<body>
+<header class="top"><h1 id="title">الرئيسية</h1></header>
+
+<main>
+  <!-- 4. اللوحة الرئيسية -->
+  <section id="v-home" class="view active"></section>
+
+  <!-- 2. الديون -->
+  <section id="v-debts" class="view">
+    <button class="btn primary block" data-act="new-debt">+ إضافة دين</button>
+    <div id="debtList"></div>
+  </section>
+
+  <!-- 5. الخطة -->
+  <section id="v-plan" class="view"></section>
+
+  <!-- 6. ماذا لو -->
+  <section id="v-whatif" class="view">
+    <form id="whatifForm" class="card" autocomplete="off">
+      <p class="muted">غيّر القيم وشاهد أثرها على تاريخ الانتهاء. لا يتم حفظ أي شيء هنا.</p>
+      <div class="grid2">
+        <label>الراتب الشهري<input name="salary" inputmode="decimal"></label>
+        <label>نسبة الحجز %<input name="garnishPct" inputmode="decimal"></label>
+        <label>مصاريف المعيشة<input name="living" inputmode="decimal"></label>
+        <label>دفعة إضافية شهرية<input name="extra" inputmode="decimal" placeholder="0"></label>
+        <label>دفعة إضافية لمرة واحدة<input name="lump" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="useSurplus"> وجّه كامل المتاح الشهري المتبقي بعد الالتزامات للديون</label>
+      <button type="button" class="btn" data-act="whatif-reset">إرجاع للقيم الحالية</button>
+    </form>
+    <div id="whatifResult"></div>
+  </section>
+
+  <!-- 7. سجل المدفوعات -->
+  <section id="v-log" class="view">
+    <div class="card grid2">
+      <label>الدين<select id="logDebt"></select></label>
+      <label>الشهر<input type="month" id="logMonth"></label>
+    </div>
+    <div id="logList"></div>
+  </section>
+
+  <!-- 1. الإعدادات + 8. النسخ الاحتياطي -->
+  <section id="v-settings" class="view">
+    <form id="settingsForm" class="card" autocomplete="off">
+      <h2>الميزانية الشهرية</h2>
+      <label>الراتب الشهري (ر.س)<input name="salary" inputmode="decimal"></label>
+      <label>نسبة الحجز على الراتب %<input name="garnishPct" inputmode="decimal"></label>
+      <label>مصاريف المعيشة الشهرية (ر.س)<input name="living" inputmode="decimal"></label>
+    </form>
+    <div id="settingsCalc" class="card"></div>
+    <div class="card">
+      <h2>نسخ احتياطي</h2>
+      <p class="muted">بياناتك محفوظة على هذا الجهاز فقط. صدّر نسخة بشكل دوري.</p>
+      <div class="btns">
+        <button class="btn" data-act="export-json">تصدير JSON</button>
+        <label class="btn">استيراد JSON<input type="file" id="importFile" accept=".json,application/json" hidden></label>
+        <button class="btn" data-act="export-plan-csv">تصدير الخطة CSV</button>
+        <button class="btn" data-act="export-pay-csv">تصدير السجل CSV</button>
+      </div>
+      <button class="btn danger block" data-act="wipe">حذف كل البيانات</button>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="الأقسام">
+  <button data-view="home" class="active"><span aria-hidden="true">🏠</span>الرئيسية</button>
+  <button data-view="debts"><span aria-hidden="true">📋</span>الديون</button>
+  <button data-view="plan"><span aria-hidden="true">📈</span>الخطة</button>
+  <button data-view="whatif"><span aria-hidden="true">🔮</span>ماذا لو</button>
+  <button data-view="log"><span aria-hidden="true">🧾</span>السجل</button>
+  <button data-view="settings"><span aria-hidden="true">⚙️</span>الإعدادات</button>
+</nav>
+
+<dialog id="debtDialog">
+  <form id="debtForm" method="dialog" autocomplete="off">
+    <h2 id="debtFormTitle">إضافة دين</h2>
+    <input type="hidden" name="id">
+    <label>اسم الدين<input name="name" required maxlength="80"></label>
+    <div class="grid2">
+      <label>النوع<select name="type"></select></label>
+      <label>الأولوية (1 = الأعلى)<select name="priority">
+        <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option>
+      </select></label>
+      <label>المبلغ الأصلي<input name="original" inputmode="decimal" required></label>
+      <label>المتبقي<input name="remaining" inputmode="decimal" placeholder="= الأصلي"></label>
+      <label>طريقة السداد<select name="method">
+        <option value="auto">تلقائي من حجز الراتب</option>
+        <option value="manual">يدوي بمبلغ شهري</option>
+      </select></label>
+      <label id="monthlyWrap">المبلغ الشهري<input name="monthly" inputmode="decimal"></label>
+      <label>تاريخ الاستحقاق<input type="date" name="due"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="garnished"> هذا الدين محجوز</label>
+    <label>ملاحظات<textarea name="notes" rows="2" maxlength="500"></textarea></label>
+    <div class="btns">
+      <button class="btn primary" value="save">حفظ</button>
+      <button class="btn" value="cancel" formnovalidate>إلغاء</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="instDialog">
+  <div id="instBody"></div>
+  <form id="instForm" class="grid3" autocomplete="off">
+    <label>التاريخ<input type="date" name="date" required></label>
+    <label>المبلغ<input name="amount" inputmode="decimal" required></label>
+    <label>عدد الأشهر<input name="count" inputmode="numeric" value="1"></label>
+    <button class="btn primary">إضافة قسط</button>
+  </form>
+  <button class="btn block" data-act="close-inst">إغلاق</button>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
