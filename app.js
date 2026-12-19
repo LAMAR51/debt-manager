@@ -683,4 +683,10 @@ $('#logDebt').addEventListener('change', render);
 $('#logMonth').addEventListener('change', render);
 
 show('home');
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // عند نزول تحديث جديد: أعد تحميل الصفحة مرة واحدة لتظهر النسخة الجديدة فورًا (ليس عند أول تثبيت)
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => r.update());
+}
