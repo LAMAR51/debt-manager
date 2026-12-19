@@ -1,9 +1,9 @@
 // غيّر الرقم عند كل تحديث لتنظيف النسخة القديمة
-const CACHE = 'debt-app-v1';
+const CACHE = 'debt-app-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'fonts/fonts.css', 'fonts/tajawal-400-arabic.woff2', 'fonts/tajawal-400-latin.woff2',
   'fonts/tajawal-700-arabic.woff2', 'fonts/tajawal-700-latin.woff2',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'violations-template.xlsx'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

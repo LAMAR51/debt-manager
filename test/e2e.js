@@ -16,7 +16,9 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('dialog', d => d.accept());
+  const alerts = [];
+  page.on('dialog', d => { alerts.push(d.message()); d.accept(); });
+  await page.clock.setFixedTime(new Date('2026-12-19T10:00:00')); // حسابات الحجز تعتمد على تاريخ اليوم
   const snap = async n => shots && page.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
   const text = sel => page.locator(sel).innerText();
   const st = () => page.evaluate(() => JSON.parse(localStorage.getItem('debt-app-v1')));
@@ -151,7 +153,7 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     await page.fill('#logMonth', '2000-01');
     await page.dispatchEvent('#logMonth', 'change');
     assert((await text('#logList')).includes('0 عملية'));
-    await page.fill('#logMonth', new Date().toLocaleDateString('en-CA').slice(0, 7));
+    await page.fill('#logMonth', '2026-12');
     await page.dispatchEvent('#logMonth', 'change');
     assert((await text('#logList')).includes('2 عملية'));
     await snap('log');
@@ -200,6 +202,74 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     await page.fill('#settingsForm [name=living]', '6500');
     await page.click('[data-view=home]');
     assert((await text('#v-home')).includes('أكبر من المتاح'), 'تنبيه الالتزامات');
+
+    // المخالفات المرورية: تحويل التواريخ وحساب الحجز (المادة 75)
+    const unit = await page.evaluate(() => ({
+      hijri: hijriToISO(1448, 7, 10), feb31: parseDate('31/02/2026'), serial: parseDate('46266'), dmy: parseDate('١٥/١١/٢٠٢٦'),
+      deadline: payDeadline({ date: '2026-11-04' }), ext: payDeadline({ date: '2026-11-04', extension: true }),
+      csv: rowsToViolations(parseCSV('\ufeffرقم المخالفة,تاريخ المخالفة,قيمة المخالفة\r\n7,2026-01-01,50\r\n8,x,1'))
+    }));
+    assert.strictEqual(unit.hijri, '2026-12-19');
+    assert.strictEqual(unit.feb31, null);
+    assert.strictEqual(unit.serial, '2026-09-01');
+    assert.strictEqual(unit.dmy, '2026-11-15');
+    assert.strictEqual(unit.deadline, '2026-12-19', '30 + 15 يومًا');
+    assert.strictEqual(unit.ext, '2027-03-04', '30 + 90 يومًا');
+    assert.deepStrictEqual(unit.csv, { ok: [{ no: '7', date: '2026-01-01', amount: 50 }], bad: [3] });
+
+    await page.click('[data-view=debts]');
+    await addDebt({ name: 'مخالفات المرور', type: 'fines', original: '0', priority: '1', method: 'manual', monthly: '100' });
+    const fines = page.locator('article', { hasText: 'مخالفات المرور' });
+    await fines.locator('[data-act=viol]').click();
+    const sample = path.join(__dirname, 'violations-sample.xlsx');
+    await page.setInputFiles('#violFile', sample);
+    await page.waitForFunction(() => state.debts.find(d => d.name === 'مخالفات المرور').violations.length === 4);
+    const fd = () => st().then(x => x.debts.find(d => d.name === 'مخالفات المرور'));
+    let f = await fd();
+    assert.deepStrictEqual(f.violations.map(v => [v.no, v.date, v.amount]),
+      [['1001', '2026-09-01', 500], ['1002', '2026-11-15', 300], ['1003', '2026-12-19', 150], ['1005', '2026-08-01', 200]]);
+    assert.strictEqual(f.original, 1150);
+    assert.strictEqual(f.remaining, 1150);
+    assert(alerts.at(-1).includes('تمت إضافة 4') && alerts.at(-1).includes('1') && alerts.at(-1).includes('5'), 'رسالة الاستيراد: ' + alerts.at(-1));
+    let vb = await text('#violBody');
+    assert(vb.includes('2 — 700.00 ر.س'), 'محجوزة: 1001 و 1005');
+    assert(vb.includes('يُحجز بعد 11 يوم'), '1002 آخر موعد 2026-12-30');
+    await snap('violations');
+    // استيراد نفس الملف لا يكرر
+    await page.setInputFiles('#violFile', sample);
+    await page.waitForTimeout(300);
+    assert((await fd()).violations.length === 4 && alerts.at(-1).includes('تمت إضافة 0'));
+    // إضافة يدوية ثم حذف
+    await page.fill('#violForm [name=no]', '2001');
+    await page.fill('#violForm [name=date]', '2026-12-01');
+    await page.fill('#violForm [name=amount]', '100');
+    await page.click('#violForm button');
+    assert.strictEqual((await fd()).original, 1250);
+    await page.locator('#violBody tr', { hasText: '2001' }).locator('[data-act=del-viol]').click();
+    assert.strictEqual((await fd()).original, 1150);
+    // مهلة 90 يومًا تلغي حجز 1001
+    await page.locator('#violBody tr', { hasText: '1001' }).locator('[data-act=ext-viol]').click();
+    vb = await text('#violBody');
+    assert(vb.includes('1 — 200.00 ر.س'), 'بعد المهلة تبقى 1005 فقط محجوزة');
+    // سداد المخالفة المحجوزة ثم التراجع
+    await page.locator('#violBody tr', { hasText: '1005' }).locator('[data-act=pay]').click();
+    f = await fd();
+    assert.strictEqual(f.remaining, 950);
+    assert((await text('#violBody')).includes('0 — 0.00 ر.س'));
+    await page.locator('#violBody tr', { hasText: '1005' }).locator('[data-act=undo]').click();
+    assert.strictEqual((await fd()).remaining, 1150);
+    await page.click('[data-act=close-viol]');
+    assert((await fines.innerText()).includes('محجوز منها 1 مخالفة بقيمة 200.00 ر.س'));
+    await page.click('[data-view=home]');
+    assert((await text('#v-home')).includes('المخالفات المرورية'));
+    // ملف غير xlsx يُرفض برسالة واضحة
+    await page.click('[data-view=debts]');
+    await fines.locator('[data-act=viol]').click();
+    fs.copyFileSync(bad, bad + '.xlsx');
+    await page.setInputFiles('#violFile', bad + '.xlsx');
+    await page.waitForTimeout(300);
+    assert(alerts.at(-1).includes('ليس بصيغة xlsx'));
+    await page.click('[data-act=close-viol]');
 
     // PWA: يعمل بدون إنترنت بعد أول تحميل
     await page.evaluate(() => navigator.serviceWorker.ready);

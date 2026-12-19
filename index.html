@@ -128,6 +128,23 @@
   <button class="btn block" data-act="close-inst">إغلاق</button>
 </dialog>
 
+<dialog id="violDialog">
+  <div id="violBody"></div>
+  <form id="violForm" class="grid3" autocomplete="off">
+    <label>الرقم<input name="no" maxlength="40"></label>
+    <label>التاريخ<input type="date" name="date" required></label>
+    <label>القيمة<input name="amount" inputmode="decimal" required></label>
+    <button class="btn primary">إضافة مخالفة</button>
+  </form>
+  <p class="muted">أو استورد ملف Excel (xlsx أو CSV) فيه الأعمدة: رقم المخالفة، تاريخ المخالفة، قيمة المخالفة.</p>
+  <div class="btns">
+    <label class="btn">استيراد من Excel<input type="file" id="violFile" accept=".xlsx,.csv" hidden></label>
+    <a class="btn" href="violations-template.xlsx" download>تنزيل نموذج Excel</a>
+  </div>
+  <p class="muted small">الحجز محسوب حسب المادة 75 من نظام المرور: 30 يومًا للاعتراض من تاريخ المخالفة ثم 15 يومًا للسداد (أو مهلة 90 يومًا إذا طلبتها من أبشر)، وبعدها تصير المخالفة محجوزة.</p>
+  <button class="btn block" data-act="close-viol">إغلاق</button>
+</dialog>
+
 <script src="app.js"></script>
 </body>
 </html>

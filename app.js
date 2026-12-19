@@ -17,11 +17,9 @@ const monthShortFmt = new Intl.DateTimeFormat('ar-u-nu-latn', { month: 'short' }
 const monthName = ym => { const [y, m] = ym.split('-').map(Number); return monthFmt.format(new Date(y, m - 1, 1)); };
 
 // يقبل الأرقام العربية (٠-٩) وفواصلها لأن لوحة مفاتيح الجوال العربية تكتبها
+const toDigits = v => String(v ?? '').replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, c => c.charCodeAt(0) - 0x6F0);
 function num(v) {
-  const s = String(v ?? '')
-    .replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660)
-    .replace(/[۰-۹]/g, c => c.charCodeAt(0) - 0x6F0)
-    .replace(/٫/g, '.').replace(/[,٬\s]/g, '');
+  const s = toDigits(v).replace(/٫/g, '.').replace(/[,٬\s]/g, '');
   const n = parseFloat(s);
   return Number.isFinite(n) && n > 0 ? r2(n) : 0;
 }
@@ -45,6 +43,10 @@ function normalize(d) {
       due: str(x.due), notes: str(x.notes), garnished: !!x.garnished,
       installments: (Array.isArray(x.installments) ? x.installments : []).map(i => ({
         id: str(i.id) || uid(), date: str(i.date), amount: num(i.amount), paymentId: i.paymentId ? str(i.paymentId) : null
+      })),
+      violations: (Array.isArray(x.violations) ? x.violations : []).map(v => ({
+        id: str(v.id) || uid(), no: str(v.no), date: str(v.date), amount: num(v.amount),
+        extension: !!v.extension, paymentId: v.paymentId ? str(v.paymentId) : null
       }))
     })),
     payments: d.payments.map(p => ({
@@ -121,7 +123,7 @@ function simulate(debts, settings, { extra = 0, lump = 0, useSurplus = false } =
 
 // ===== السداد والتراجع =====
 function payInstallment(debtId, instId) {
-  const d = debtById(debtId), i = d?.installments.find(x => x.id === instId);
+  const d = debtById(debtId), i = d && [...d.installments, ...d.violations].find(x => x.id === instId);
   if (!d || !i || i.paymentId) return;
   const applied = r2(Math.min(i.amount, d.remaining));
   if (applied <= 0) return alert('هذا الدين مسدد بالكامل.');
@@ -138,11 +140,113 @@ function undoPayment(payId) {
   const d = debtById(p.debtId);
   if (d) {
     d.remaining = r2(d.remaining + p.amount);
-    const i = d.installments.find(x => x.paymentId === p.id);
+    const i = [...d.installments, ...d.violations].find(x => x.paymentId === p.id);
     if (i) i.paymentId = null;
   }
   state.payments = state.payments.filter(x => x.id !== payId);
   save(); render();
+}
+
+// ===== المخالفات المرورية — المادة 75 من نظام المرور =====
+// 30 يومًا للاعتراض من تاريخ المخالفة ثم 15 يومًا للسداد (أو مهلة 90 يومًا إن طُلبت)، وبعدها يجوز الحجز
+const OBJECTION_DAYS = 30, PAY_DAYS = 15, EXTENSION_DAYS = 90;
+const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d + n).toLocaleDateString('en-CA'); };
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const payDeadline = v => addDays(v.date, OBJECTION_DAYS + (v.extension ? EXTENSION_DAYS : PAY_DAYS));
+const isGarnished = v => !v.paymentId && payDeadline(v) < todayStr();
+function violSummary(vs) {
+  const open = vs.filter(v => !v.paymentId), g = open.filter(isGarnished);
+  return { open: open.length, openSum: sum(open.map(v => v.amount)), garnished: g.length, garnishedSum: sum(g.map(v => v.amount)),
+    next: open.filter(v => !isGarnished(v)).map(payDeadline).sort()[0] || null };
+}
+function addViolation(d, v) {
+  d.violations.push({ id: uid(), no: v.no, date: v.date, amount: v.amount, extension: false, paymentId: null });
+  d.original = r2(d.original + v.amount);
+  d.remaining = r2(d.remaining + v.amount);
+}
+
+const hijriFmt = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' });
+function hijriToISO(y, m, d) { // لا يوجد تحويل هجري→ميلادي في المتصفح، فنبحث حول تاريخ تقريبي
+  const guess = Date.UTC(622, 6, 16) + ((y - 1) * 354.367 + (m - 1) * 29.53 + d - 1) * 864e5;
+  for (let k = -40; k <= 40; k++) {
+    const t = new Date(guess + k * 864e5), p = Object.fromEntries(hijriFmt.formatToParts(t).map(x => [x.type, x.value]));
+    if (+p.year === y && +p.month === m && +p.day === d) return t.toISOString().slice(0, 10);
+  }
+  return null;
+}
+// يقبل: رقم تاريخ Excel، 2026-03-15، 15/03/2026 (يوم/شهر/سنة)، والهجري 1447/09/15
+function parseDate(v) {
+  const s = toDigits(v).trim();
+  if (/^\d+(\.\d+)?$/.test(s)) return +s > 20000 && +s < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString().slice(0, 10) : null;
+  const m = s.match(/^(\d{1,4})[\/\-.](\d{1,2})[\/\-.](\d{1,4})/);
+  if (!m) return null;
+  const [y, mo, d] = m[1].length === 4 ? [+m[1], +m[2], +m[3]] : [+m[3], +m[2], +m[1]];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  if (y >= 1300 && y <= 1600) return hijriToISO(y, mo, d);
+  const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return y >= 1900 && y <= 2200 && new Date(iso).toISOString().slice(0, 10) === iso ? iso : null; // يرفض 31/02
+}
+
+// قارئ xlsx بسيط بدون مكتبات: ملف xlsx = zip فيه XML
+async function readXlsx(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  let e = u8.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('الملف ليس بصيغة xlsx. احفظه من Excel بصيغة xlsx أو CSV.');
+  const files = {};
+  for (let k = 0, p = dv.getUint32(e + 16, true); k < dv.getUint16(e + 10, true); k++) {
+    const nl = dv.getUint16(p + 28, true);
+    files[new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl))] = { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+    p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const xml = async name => {
+    const f = files[name];
+    if (!f) return null;
+    const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+    const data = u8.subarray(start, start + f.size);
+    const raw = f.method === 0 ? data : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    return new DOMParser().parseFromString(new TextDecoder().decode(raw), 'application/xml');
+  };
+  const tags = (el, n) => [...el.getElementsByTagNameNS('*', n)];
+  const text = el => tags(el, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+  const sst = await xml('xl/sharedStrings.xml');
+  const strings = sst ? tags(sst, 'si').map(text) : [];
+  // shortcut: يقرأ أول ورقة (sheet1) فقط؛ يكفي لملف المخالفات
+  const sheetName = files['xl/worksheets/sheet1.xml'] ? 'xl/worksheets/sheet1.xml' : Object.keys(files).find(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  const sheet = sheetName && await xml(sheetName);
+  if (!sheet) throw new Error('لم أجد ورقة بيانات في الملف.');
+  const rows = [];
+  tags(sheet, 'row').forEach((row, ri) => {
+    const out = [];
+    tags(row, 'c').forEach((c, ci) => {
+      const ref = (c.getAttribute('r') || '').match(/^[A-Z]+/);
+      const col = ref ? [...ref[0]].reduce((t, ch) => t * 26 + ch.charCodeAt(0) - 64, 0) - 1 : ci;
+      const v = tags(c, 'v')[0]?.textContent ?? '', t = c.getAttribute('t');
+      out[col] = t === 's' ? strings[+v] : t === 'inlineStr' ? text(c) : v;
+    });
+    rows[(+row.getAttribute('r') || ri + 1) - 1] = out;
+  });
+  return Array.from(rows, r => r || []);
+}
+// shortcut: لا يدعم الفواصل داخل الخلية؛ يكفي لملف من 3 أعمدة
+const parseCSV = t => t.replace(/^\ufeff/, '').split(/\r?\n/).map(l => l.split(/[,;\t]/).map(c => c.replace(/^"|"$/g, '')));
+
+function rowsToViolations(rows) {
+  rows = rows.map(r => Array.from(r, c => String(c ?? '').trim()));
+  const h = rows.findIndex(r => r.some(c => /رقم|تاريخ|قيمة|مبلغ/.test(c)));
+  let col = [0, 1, 2];
+  if (h >= 0) {
+    const f = re => rows[h].findIndex(c => re.test(c));
+    col = [f(/رقم/), f(/تاريخ/), f(/قيمة|مبلغ|غرامة/)];
+    if (col.some(i => i < 0)) throw new Error('لازم يكون في الملف أعمدة: رقم المخالفة، تاريخ المخالفة، قيمة المخالفة.');
+  }
+  const ok = [], bad = [];
+  rows.forEach((r, k) => {
+    if (k <= h || !r.some(Boolean)) return;
+    const v = { no: r[col[0]] || '', date: parseDate(r[col[1]]), amount: num(r[col[2]]) };
+    v.date && v.amount > 0 ? ok.push(v) : bad.push(k + 1);
+  });
+  return { ok, bad };
 }
 
 // ===== الرسوم =====
@@ -201,25 +305,38 @@ function renderHome() {
         ${stat('المتاح بعد الالتزامات', money(s.afterCommit), s.afterCommit < 0 ? 'bad' : 'good')}
       </div>
     </div>
+    ${violCard()}
     <div class="card"><h2>السداد الشهري (آخر 12 شهر)</h2>${bars(last12Payments())}</div>`;
+}
+
+function violCard() {
+  const vs = state.debts.flatMap(d => d.violations);
+  if (!vs.length) return '';
+  const s = violSummary(vs);
+  return `<div class="card"><h2>المخالفات المرورية</h2><div class="stats">
+    ${stat('غير مسددة', `${s.open} مخالفة — ${money(s.openSum)}`)}
+    ${stat('محجوزة', `${s.garnished} مخالفة — ${money(s.garnishedSum)}`, s.garnished ? 'bad' : 'good')}
+    ${stat('أقرب موعد حجز', s.next ? esc(addDays(s.next, 1)) : '—')}</div></div>`;
 }
 
 function renderDebts() {
   const list = sortDebts(state.debts);
   $('#debtList').innerHTML = list.length ? list.map(d => {
     const r = d.original > 0 ? Math.min(1, Math.max(0, (d.original - d.remaining) / d.original)) : 0;
-    const unpaid = d.installments.filter(i => !i.paymentId).length;
+    const unpaid = d.installments.filter(i => !i.paymentId).length, vs = violSummary(d.violations);
     return `<article class="card debt ${d.remaining <= 0 ? 'done' : ''}">
       <div class="row"><h3>${esc(d.name)}</h3><span class="pill p${d.priority}">أولوية ${d.priority}</span></div>
       <div class="tags"><span class="tag">${TYPES[d.type]}</span>
         <span class="tag">${d.method === 'auto' ? 'من حجز الراتب' : 'يدوي ' + money(d.monthly) + ' شهريًا'}</span>
-        ${d.garnished ? '<span class="tag warn">محجوز</span>' : ''}
+        ${d.garnished || vs.garnished ? '<span class="tag warn">محجوز</span>' : ''}
         ${d.remaining <= 0 ? '<span class="tag ok">مسدد ✓</span>' : ''}</div>
       <div class="row"><span>المتبقي <b>${money(d.remaining)}</b></span><small class="muted">من ${money(d.original)}</small></div>
       <div class="progress"><span style="width:${(r * 100).toFixed(1)}%"></span></div>
       ${d.due ? `<small class="muted">الاستحقاق: ${esc(d.due)}</small>` : ''}
       ${d.notes ? `<p class="notes">${esc(d.notes)}</p>` : ''}
+      ${vs.garnished ? `<small class="bad-text">محجوز منها ${vs.garnished} مخالفة بقيمة ${money(vs.garnishedSum)}</small>` : ''}
       <div class="btns">
+        ${d.type === 'fines' ? `<button class="btn" data-act="viol" data-id="${esc(d.id)}">المخالفات (${vs.open})</button>` : ''}
         <button class="btn" data-act="inst" data-id="${esc(d.id)}">الأقساط (${unpaid})</button>
         <button class="btn" data-act="edit" data-id="${esc(d.id)}">تعديل</button>
         <button class="btn danger" data-act="del" data-id="${esc(d.id)}">حذف</button>
@@ -348,11 +465,34 @@ function renderInst() {
     </td></tr>`).join('')}</tbody></table>` : '<p class="empty">لا توجد أقساط.</p>'}`;
 }
 
+function renderViol() {
+  const d = debtById(instDebtId);
+  if (!d) return;
+  const s = violSummary(d.violations), today = todayStr();
+  const list = [...d.violations].sort((a, b) => a.date.localeCompare(b.date));
+  $('#violBody').innerHTML = `<h2>مخالفات: ${esc(d.name)}</h2>
+    <div class="stats">${stat('غير مسددة', `${s.open} — ${money(s.openSum)}`)}
+      ${stat('محجوزة', `${s.garnished} — ${money(s.garnishedSum)}`, s.garnished ? 'bad' : 'good')}</div>
+    ${list.length ? `<div class="scroll"><table><thead><tr><th>الرقم</th><th>التاريخ</th><th>القيمة</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${list.map(v => {
+      const dl = payDeadline(v), left = daysBetween(today, dl);
+      const status = v.paymentId ? '<span class="tag ok">مسددة</span>'
+        : left < 0 ? '<span class="tag warn">محجوزة</span>'
+        : `<small>${left === 0 ? 'آخر يوم للسداد اليوم' : `يُحجز بعد ${left} يوم`}<br>آخر موعد ${esc(dl)}</small>`;
+      return `<tr class="${v.paymentId ? 'paid' : ''}"><td>${esc(v.no) || '—'}</td><td>${esc(v.date)}</td><td>${money(v.amount)}</td><td>${status}
+        ${v.paymentId ? '' : `<label class="mini"><input type="checkbox" data-act="ext-viol" data-id="${esc(v.id)}" ${v.extension ? 'checked' : ''}> مهلة 90 يوم</label>`}</td>
+        <td class="nowrap">${v.paymentId ? `<button class="btn sm" data-act="undo" data-id="${esc(v.paymentId)}">تراجع</button>`
+          : `<button class="btn sm primary" data-act="pay" data-id="${esc(v.id)}">تم السداد</button>
+             <button class="btn sm danger" data-act="del-viol" data-id="${esc(v.id)}" aria-label="حذف المخالفة">✕</button>`}</td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="empty">لا توجد مخالفات.</p>'}`;
+}
+
 let view = 'home';
 const TITLES = { home: 'الرئيسية', debts: 'الديون', plan: 'خطة السداد', whatif: 'ماذا لو؟', log: 'سجل المدفوعات', settings: 'الإعدادات' };
 function render() {
   ({ home: renderHome, debts: renderDebts, plan: renderPlan, whatif: renderWhatIf, log: renderLog, settings: renderSettings })[view]();
   if ($('#instDialog').open) renderInst();
+  if ($('#violDialog').open) renderViol();
 }
 
 function show(v) {
@@ -383,7 +523,7 @@ function openDebt(id) {
 debtForm.addEventListener('submit', e => {
   if (e.submitter?.value === 'cancel') return;
   const f = debtForm, original = num(f.original.value);
-  if (!f.name.value.trim() || original <= 0) { e.preventDefault(); return alert('أدخل الاسم والمبلغ الأصلي.'); }
+  if (!f.name.value.trim() || (original <= 0 && f.type.value !== 'fines')) { e.preventDefault(); return alert('أدخل الاسم والمبلغ الأصلي.'); }
   const method = f.method.value === 'manual' ? 'manual' : 'auto';
   const data = {
     name: f.name.value.trim(), type: f.type.value, original,
@@ -393,7 +533,7 @@ debtForm.addEventListener('submit', e => {
   };
   const d = debtById(f.id.value);
   if (d) Object.assign(d, data);
-  else state.debts.push({ id: uid(), installments: [], ...data });
+  else state.debts.push({ id: uid(), installments: [], violations: [], ...data });
   save(); render();
 });
 
@@ -412,6 +552,35 @@ $('#instForm').addEventListener('submit', e => {
   }
   f.amount.value = ''; f.count.value = 1;
   save(); render();
+});
+
+// ===== نموذج المخالفات والاستيراد من Excel =====
+$('#violForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, d = debtById(instDebtId), v = { no: f.no.value.trim(), date: f.date.value, amount: num(f.amount.value) };
+  if (!d || !v.date || v.amount <= 0) return alert('أدخل تاريخ المخالفة وقيمتها.');
+  if (v.no && d.violations.some(x => x.no === v.no)) return alert('رقم المخالفة مسجل مسبقًا.');
+  addViolation(d, v);
+  f.no.value = ''; f.amount.value = '';
+  save(); render();
+});
+
+$('#violFile').addEventListener('change', async e => {
+  const file = e.target.files[0], d = debtById(instDebtId);
+  e.target.value = '';
+  if (!file || !d) return;
+  try {
+    const rows = /\.csv$/i.test(file.name) ? parseCSV(await file.text()) : await readXlsx(await file.arrayBuffer());
+    const { ok, bad } = rowsToViolations(rows);
+    const seen = new Set(d.violations.map(v => v.no).filter(Boolean));
+    let added = 0, dup = 0;
+    for (const v of ok) {
+      if (v.no && seen.has(v.no)) { dup++; continue; }
+      seen.add(v.no); addViolation(d, v); added++;
+    }
+    save(); render();
+    alert(`تمت إضافة ${added} مخالفة.` + (dup ? `\nتم تجاهل ${dup} مخالفة مسجلة مسبقًا.` : '') + (bad.length ? `\nأسطر لم تُقرأ (تاريخ أو قيمة غير صحيحة): ${bad.join('، ')}` : ''));
+  } catch (err) { alert('تعذر قراءة الملف: ' + err.message); }
 });
 
 // ===== التصدير والاستيراد =====
@@ -444,6 +613,17 @@ const actions = {
   },
   inst: id => { instDebtId = id; $('#instForm').date.value = todayStr(); renderInst(); $('#instDialog').showModal(); },
   'close-inst': () => $('#instDialog').close(),
+  viol: id => { instDebtId = id; $('#violForm').date.value = todayStr(); renderViol(); $('#violDialog').showModal(); },
+  'close-viol': () => $('#violDialog').close(),
+  'ext-viol': id => { const v = debtById(instDebtId).violations.find(x => x.id === id); v.extension = !v.extension; save(); render(); },
+  'del-viol': id => {
+    const d = debtById(instDebtId), v = d.violations.find(x => x.id === id);
+    if (!v || v.paymentId || !confirm('حذف المخالفة؟')) return;
+    d.violations = d.violations.filter(x => x !== v);
+    d.original = r2(Math.max(0, d.original - v.amount));
+    d.remaining = r2(Math.max(0, d.remaining - v.amount));
+    save(); render();
+  },
   pay: id => payInstallment(instDebtId, id),
   undo: id => undoPayment(id),
   'del-inst': id => { const d = debtById(instDebtId); d.installments = d.installments.filter(i => i.id !== id); save(); render(); },

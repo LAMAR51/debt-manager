@@ -92,9 +92,13 @@ table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 th, td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: right; }
 th { color: var(--muted); font-weight: 700; white-space: nowrap; }
 .scroll td, .scroll th { white-space: nowrap; }
-.debt .btns .btn { flex: 1; }
+.debt .btns .btn { flex: 1 1 auto; white-space: nowrap; }
+#violForm { grid-template-columns: 1fr 1.4fr 1fr; }
 tr.paid td { color: var(--good); }
 .nowrap { white-space: nowrap; }
+.bad-text { color: var(--bad); font-weight: 700; display: block; }
+.small { font-size: .8rem; }
+label.mini { display: flex; align-items: center; gap: 4px; margin: 4px 0 0; font-size: .78rem; white-space: nowrap; }
 
 /* الشريط السفلي */
 .tabs {
