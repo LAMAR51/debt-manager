@@ -46,7 +46,7 @@ function normalize(d) {
       })),
       violations: (Array.isArray(x.violations) ? x.violations : []).map(v => ({
         id: str(v.id) || uid(), no: str(v.no), date: str(v.date), amount: num(v.amount),
-        extension: !!v.extension, paymentId: v.paymentId ? str(v.paymentId) : null
+        extension: !!v.extension, paymentId: v.paymentId ? str(v.paymentId) : null, discount: num(v.discount)
       }))
     })),
     payments: d.payments.map(p => ({
@@ -125,8 +125,14 @@ function simulate(debts, settings, { extra = 0, lump = 0, useSurplus = false } =
 function payInstallment(debtId, instId) {
   const d = debtById(debtId), i = d && [...d.installments, ...d.violations].find(x => x.id === instId);
   if (!d || !i || i.paymentId) return;
-  const applied = r2(Math.min(i.amount, d.remaining));
-  if (applied <= 0) return alert('هذا الدين مسدد بالكامل.');
+  const disc = d.violations.includes(i) ? discountOf(i) : 0;
+  if (r2(Math.min(i.amount - disc, d.remaining - disc)) <= 0) return alert('هذا الدين مسدد بالكامل.');
+  if (disc) { // الخصم يُسقط من الدين نفسه، ويُحفظ لاسترجاعه عند التراجع
+    i.discount = disc;
+    d.original = r2(Math.max(0, d.original - disc));
+    d.remaining = r2(d.remaining - disc);
+  }
+  const applied = r2(Math.min(i.amount - disc, d.remaining));
   const p = { id: uid(), debtId: d.id, debtName: d.name, date: todayStr(), amount: applied, installmentId: i.id };
   d.remaining = r2(d.remaining - applied);
   i.paymentId = p.id;
@@ -142,6 +148,11 @@ function undoPayment(payId) {
     d.remaining = r2(d.remaining + p.amount);
     const i = [...d.installments, ...d.violations].find(x => x.paymentId === p.id);
     if (i) i.paymentId = null;
+    if (i?.discount) {
+      d.original = r2(d.original + i.discount);
+      d.remaining = r2(d.remaining + i.discount);
+      i.discount = 0;
+    }
   }
   state.payments = state.payments.filter(x => x.id !== payId);
   save(); render();
@@ -150,17 +161,21 @@ function undoPayment(payId) {
 // ===== المخالفات المرورية — المادة 75 من نظام المرور =====
 // 30 يومًا للاعتراض من تاريخ المخالفة ثم 15 يومًا للسداد (أو مهلة 90 يومًا إن طُلبت)، وبعدها يجوز الحجز
 const OBJECTION_DAYS = 30, PAY_DAYS = 15, EXTENSION_DAYS = 90;
+// خصم 25% على كل مخالفة تُسدد خلال 45 يومًا من تاريخها
+const DISCOUNT = 0.25, DISCOUNT_DAYS = 45;
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d + n).toLocaleDateString('en-CA'); };
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const payDeadline = v => addDays(v.date, OBJECTION_DAYS + (v.extension ? EXTENSION_DAYS : PAY_DAYS));
 const isGarnished = v => !v.paymentId && payDeadline(v) < todayStr();
+const discountDeadline = v => addDays(v.date, DISCOUNT_DAYS);
+const discountOf = v => (!v.paymentId && todayStr() <= discountDeadline(v) ? r2(v.amount * DISCOUNT) : 0);
 function violSummary(vs) {
   const open = vs.filter(v => !v.paymentId), g = open.filter(isGarnished);
   return { open: open.length, openSum: sum(open.map(v => v.amount)), garnished: g.length, garnishedSum: sum(g.map(v => v.amount)),
-    next: open.filter(v => !isGarnished(v)).map(payDeadline).sort()[0] || null };
+    next: open.filter(v => !isGarnished(v)).map(payDeadline).sort()[0] || null, saving: sum(open.map(discountOf)) };
 }
 function addViolation(d, v) {
-  d.violations.push({ id: uid(), no: v.no, date: v.date, amount: v.amount, extension: false, paymentId: null });
+  d.violations.push({ id: uid(), no: v.no, date: v.date, amount: v.amount, extension: false, paymentId: null, discount: 0 });
   d.original = r2(d.original + v.amount);
   d.remaining = r2(d.remaining + v.amount);
 }
@@ -316,7 +331,8 @@ function violCard() {
   return `<div class="card"><h2>المخالفات المرورية</h2><div class="stats">
     ${stat('غير مسددة', `${s.open} مخالفة — ${money(s.openSum)}`)}
     ${stat('محجوزة', `${s.garnished} مخالفة — ${money(s.garnishedSum)}`, s.garnished ? 'bad' : 'good')}
-    ${stat('أقرب موعد حجز', s.next ? esc(addDays(s.next, 1)) : '—')}</div></div>`;
+    ${stat('أقرب موعد حجز', s.next ? esc(addDays(s.next, 1)) : '—')}
+    ${s.saving ? stat('توفّر لو سددت الآن (خصم 25%)', money(s.saving), 'good') : ''}</div></div>`;
 }
 
 function renderDebts() {
@@ -472,13 +488,16 @@ function renderViol() {
   const list = [...d.violations].sort((a, b) => a.date.localeCompare(b.date));
   $('#violBody').innerHTML = `<h2>مخالفات: ${esc(d.name)}</h2>
     <div class="stats">${stat('غير مسددة', `${s.open} — ${money(s.openSum)}`)}
-      ${stat('محجوزة', `${s.garnished} — ${money(s.garnishedSum)}`, s.garnished ? 'bad' : 'good')}</div>
+      ${stat('محجوزة', `${s.garnished} — ${money(s.garnishedSum)}`, s.garnished ? 'bad' : 'good')}
+      ${s.saving ? stat('توفّر لو سددت الآن', money(s.saving), 'good') : ''}</div>
     ${list.length ? `<div class="scroll"><table><thead><tr><th>الرقم</th><th>التاريخ</th><th>القيمة</th><th>الحالة</th><th></th></tr></thead><tbody>
     ${list.map(v => {
       const dl = payDeadline(v), left = daysBetween(today, dl);
-      const status = v.paymentId ? '<span class="tag ok">مسددة</span>'
-        : left < 0 ? '<span class="tag warn">محجوزة</span>'
-        : `<small>${left === 0 ? 'آخر يوم للسداد اليوم' : `يُحجز بعد ${left} يوم`}<br>آخر موعد ${esc(dl)}</small>`;
+      const disc = discountOf(v);
+      const status = v.paymentId ? `<span class="tag ok">مسددة${v.discount ? ' بخصم ' + money(v.discount) : ''}</span>`
+        : (left < 0 ? '<span class="tag warn">محجوزة</span>'
+          : `<small>${left === 0 ? 'آخر يوم للسداد اليوم' : `يُحجز بعد ${left} يوم`}<br>آخر موعد ${esc(dl)}</small>`)
+        + (disc ? `<br><small class="good-text">بعد الخصم ${money(v.amount - disc)}<br>حتى ${esc(discountDeadline(v))}</small>` : '');
       return `<tr class="${v.paymentId ? 'paid' : ''}"><td>${esc(v.no) || '—'}</td><td>${esc(v.date)}</td><td>${money(v.amount)}</td><td>${status}
         ${v.paymentId ? '' : `<label class="mini"><input type="checkbox" data-act="ext-viol" data-id="${esc(v.id)}" ${v.extension ? 'checked' : ''}> مهلة 90 يوم</label>`}</td>
         <td class="nowrap">${v.paymentId ? `<button class="btn sm" data-act="undo" data-id="${esc(v.paymentId)}">تراجع</button>`

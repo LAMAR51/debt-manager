@@ -258,6 +258,24 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     assert((await text('#violBody')).includes('0 — 0.00 ر.س'));
     await page.locator('#violBody tr', { hasText: '1005' }).locator('[data-act=undo]').click();
     assert.strictEqual((await fd()).remaining, 1150);
+    // خصم 25%: 1003 بتاريخ اليوم داخل مهلة الـ 45 يومًا، و 1005 (بعد 140 يومًا) بدون خصم
+    vb = await text('#violBody');
+    assert(vb.includes('بعد الخصم 112.50 ر.س\nحتى 2027-02-02'), 'خصم 1003');
+    assert(vb.includes('توفّر لو سددت الآن') && vb.includes('112.50 ر.س'), 'التوفير = 75 + 37.5 (1002 و 1003)');
+    assert.strictEqual((await fd()).violations.find(v => v.no === '1005').discount, 0);
+    await page.locator('#violBody tr', { hasText: '1003' }).locator('[data-act=pay]').click();
+    f = await fd();
+    assert.strictEqual(f.original, 1112.5, 'الخصم يُسقط من أصل الدين');
+    assert.strictEqual(f.remaining, 1000);
+    assert.strictEqual((await st()).payments.at(-1).amount, 112.5, 'الدفعة بعد الخصم');
+    assert((await text('#violBody')).includes('مسددة بخصم 37.50 ر.س'));
+    await page.locator('#violBody tr', { hasText: '1003' }).locator('[data-act=undo]').click();
+    f = await fd();
+    assert.deepStrictEqual([f.original, f.remaining], [1150, 1150], 'التراجع يعيد المبلغ كاملًا');
+    // بعد انتهاء الـ 45 يومًا لا يوجد خصم
+    const late = await page.evaluate(() => discountOf({ date: '2026-11-03', amount: 100 }));
+    const edge = await page.evaluate(() => discountOf({ date: '2026-11-04', amount: 100 }));
+    assert.deepStrictEqual([late, edge], [0, 25], 'اليوم 45 آخر يوم للخصم');
     await page.click('[data-act=close-viol]');
     assert((await fines.innerText()).includes('محجوز منها 1 مخالفة بقيمة 200.00 ر.س'));
     await page.click('[data-view=home]');
