@@ -1,5 +1,5 @@
 // غيّر الرقم عند كل تحديث لتنظيف النسخة القديمة
-const CACHE = 'debt-app-v5';
+const CACHE = 'debt-app-v6';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'fonts/fonts.css', 'fonts/tajawal-400-arabic.woff2', 'fonts/tajawal-400-latin.woff2',
   'fonts/tajawal-700-arabic.woff2', 'fonts/tajawal-700-latin.woff2',

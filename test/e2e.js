@@ -106,7 +106,7 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     await page.locator('article', { hasText: 'مخالفة تجريبية' }).locator('[data-act=inst]').click();
     await page.fill('#instForm [name=date]', '2027-01-31');
     await page.fill('#instForm [name=amount]', '300');
-    await page.fill('#instForm [name=count]', '2');
+    await page.fill('#instForm [name=to]', '2027-02-15');
     await page.click('#instForm button');
     s = await st();
     assert.deepStrictEqual(s.debts[2].installments.map(i => i.date), ['2027-01-31', '2027-02-28'], 'تواريخ الأقساط');
@@ -127,6 +127,28 @@ const shots = process.env.SHOTS; // مجلد اختياري لحفظ لقطات 
     await page.locator('#instBody [data-act=pay]').first().click();
     s = await st();
     assert.strictEqual(s.debts[2].remaining, 600);
+    await page.click('[data-act=close-inst]');
+
+    // نطاق تواريخ ثم قسط أخير بمبلغ مختلف (مثل جدول أقساط الجامعة)
+    await page.locator('article', { hasText: 'دين تجريبي أ' }).locator('[data-act=inst]').click();
+    await page.fill('#instForm [name=date]', '2026-12-27');
+    await page.fill('#instForm [name=to]', '2027-03-27');
+    await page.fill('#instForm [name=amount]', '416.50');
+    await page.click('#instForm button');
+    assert.strictEqual(await page.inputValue('#instForm [name=date]'), '2027-04-27', 'الحقل ينتقل للشهر التالي');
+    await page.fill('#instForm [name=amount]', '916.50');
+    await page.click('#instForm button');
+    s = await st();
+    assert.deepStrictEqual(s.debts[0].installments.map(i => [i.date, i.amount]),
+      [['2026-12-27', 416.5], ['2027-01-27', 416.5], ['2027-02-27', 416.5], ['2027-03-27', 416.5], ['2027-04-27', 916.5]]);
+    assert((await text('#instBody')).includes('2,582.50 ر.س'), 'مجموع الأقساط');
+    await page.fill('#instForm [name=date]', '2027-05-01');
+    await page.fill('#instForm [name=to]', '2027-04-01');
+    await page.fill('#instForm [name=amount]', '1');
+    await page.click('#instForm button');
+    assert(alerts.at(-1).includes('بعد'), 'نطاق مقلوب مرفوض');
+    assert.strictEqual((await st()).debts[0].installments.length, 5);
+    await snap('installments');
     await page.click('[data-act=close-inst]');
 
     // قسط أكبر من المتبقي يُخصم بقدر المتبقي فقط

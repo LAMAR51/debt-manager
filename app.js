@@ -472,7 +472,8 @@ function renderInst() {
   if (!d) return;
   const list = [...d.installments].sort((a, b) => a.date.localeCompare(b.date));
   $('#instBody').innerHTML = `<h2>أقساط: ${esc(d.name)}</h2>
-    <div class="row"><span>المتبقي</span><b>${money(d.remaining)}</b></div>
+    <div class="row"><span>المتبقي من الدين</span><b>${money(d.remaining)}</b></div>
+    <div class="row"><span>مجموع الأقساط غير المسددة</span><b>${money(sum(list.filter(i => !i.paymentId).map(i => i.amount)))}</b></div>
     ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المبلغ</th><th></th></tr></thead><tbody>
     ${list.map(i => `<tr class="${i.paymentId ? 'paid' : ''}"><td>${esc(i.date)}</td><td>${money(i.amount)}</td><td class="nowrap">
       ${i.paymentId ? `<button class="btn sm" data-act="undo" data-id="${esc(i.paymentId)}">تراجع</button>`
@@ -560,16 +561,21 @@ debtForm.addEventListener('submit', e => {
 $('#instForm').addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, d = debtById(instDebtId), amount = num(f.amount.value);
-  const count = Math.min(120, Math.max(1, parseInt(num(f.count.value), 10) || 1));
   if (!d || !f.date.value || amount <= 0) return alert('أدخل التاريخ والمبلغ.');
+  if (f.to.value && f.to.value < f.date.value) return alert('"إلى تاريخ" لازم يكون بعد "من تاريخ".');
   const [y, m, day] = f.date.value.split('-').map(Number);
-  for (let k = 0; k < count; k++) {
+  const [ty, tm] = (f.to.value || f.date.value).split('-').map(Number);
+  const count = (ty - y) * 12 + (tm - m) + 1; // قسط لكل شهر من "من" إلى "إلى" شاملًا
+  if (count > 120) return alert('الحد الأقصى 120 قسطًا في المرة.');
+  let date;
+  for (let k = 0; k <= count; k++) {
     const dt = new Date(y, m - 1 + k, 1);
     const last = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate(); // يوم 31 لا يقفز للشهر التالي
-    const date = `${ymOf(dt.getFullYear(), dt.getMonth())}-${String(Math.min(day, last)).padStart(2, '0')}`;
-    d.installments.push({ id: uid(), date, amount, paymentId: null });
+    date = `${ymOf(dt.getFullYear(), dt.getMonth())}-${String(Math.min(day, last)).padStart(2, '0')}`;
+    if (k < count) d.installments.push({ id: uid(), date, amount, paymentId: null });
   }
-  f.amount.value = ''; f.count.value = 1;
+  f.date.value = date; // الشهر التالي جاهز لإضافة قسط بمبلغ مختلف
+  f.to.value = ''; f.amount.value = '';
   save(); render();
 });
 
